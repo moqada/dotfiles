@@ -304,6 +304,17 @@ function gwta() {
     echo ""
     echo "Ready: $worktree_path"
 
+    # Inside a Rex terminal, label the current session <repo>/<worktree>
+    # (one worktree = one Rex session; start gwta from a fresh session)
+    if [[ -n "$REX_BLOCK" ]] && command -v rex >/dev/null 2>&1; then
+        local rex_label="${main_repo:t}/${worktree_name}"
+        if rex session rename "$rex_label" >/dev/null 2>&1; then
+            echo "Rex session: $rex_label"
+        else
+            echo "Warning: failed to rename Rex session"
+        fi
+    fi
+
     if (( ${#post_command[@]} > 0 )); then
         echo ""
         echo "Running: ${post_command[*]}"
