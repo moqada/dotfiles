@@ -79,6 +79,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -136,6 +137,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -193,6 +195,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -272,6 +275,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -329,6 +333,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -386,6 +391,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -443,6 +449,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -501,6 +508,7 @@
                                             "^com\\.microsoft\\.VSCode$",
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.qvacua\\.VimR$",
                                             "^md\\.obsidian$"
                                         ],
@@ -1191,6 +1199,7 @@
                                             "^com\\.microsoft\\.VSCodeInsiders",
                                             "^com\\.mitchellh\\.ghostty",
                                             "^com\\.stablyai\\.orca$",
+                                            "^com\\.superlogical\\.rex$",
                                             "^com\\.tinyspeck\\.slackmacgap$"
                                         ],
                                         "type": "frontmost_application_if"
