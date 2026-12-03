@@ -9,6 +9,11 @@ $BASE_DIR/scripts/setup.sh
 [ -d $HOME/.config/karabiner ] && echo "exist $HOME/.config/karabiner" \
     || ln -s $BASE_DIR/karabiner $HOME/.config/karabiner
 
+# Rex（~/.config/rex には Rex やエージェントが作るファイルも置かれるので init.lua だけリンクする）
+mkdir -p $HOME/.config/rex
+ln -sfn $BASE_DIR/rex/init.lua $HOME/.config/rex/init.lua
+sh $BASE_DIR/rex/defaults.sh
+
 # Xcode
 xcode-select -p &>/dev/null || xcode-select --install
 
