@@ -92,6 +92,7 @@ function gwta() {
 
     # --- PR resolution (sets base_branch + enables checkout mode) ---
     local pr_auto_name=""
+    local pr_url=""
     if [[ -n "$pr_number" || "$pr_interactive" == true ]]; then
         if ! command -v gh >/dev/null 2>&1; then
             echo "Error: gh command not found"
@@ -115,13 +116,13 @@ function gwta() {
 
         local pr_info pr_actual_number pr_branch is_cross_repo
         if ! pr_info=$(gh pr view "$pr_number" \
-            --json number,headRefName,isCrossRepository \
-            --jq '"\(.number)\t\(.headRefName)\t\(.isCrossRepository)"' 2>&1); then
+            --json number,headRefName,isCrossRepository,url \
+            --jq '"\(.number)\t\(.headRefName)\t\(.isCrossRepository)\t\(.url)"' 2>&1); then
             echo "Error: Failed to fetch PR information"
             echo "$pr_info"
             return 1
         fi
-        IFS=$'\t' read -r pr_actual_number pr_branch is_cross_repo <<< "$pr_info"
+        IFS=$'\t' read -r pr_actual_number pr_branch is_cross_repo pr_url <<< "$pr_info"
         pr_number="$pr_actual_number"
 
         if [[ "$is_cross_repo" == "true" ]]; then
@@ -231,6 +232,8 @@ function gwta() {
         if [[ "$post_command_input" == ":e" ]]; then
             local tmpfile
             tmpfile=$(mktemp "${TMPDIR:-/tmp}/gwta-cmd.XXXXXX") || return 1
+            # Pre-fill the PR URL so it can be embedded in the command (e.g. a prompt)
+            [[ -n "$pr_url" ]] && print -r -- "$pr_url" > "$tmpfile"
             "${EDITOR:-vi}" "$tmpfile"
             post_command_input=$(<"$tmpfile")
             rm -f "$tmpfile"
@@ -329,8 +332,8 @@ Usage: gwta [options] [worktree-name] [-- command [args...]]
 Create a git worktree under ~/worktrees/<repo>/<date>-<name>.
 After creation, cd into the new worktree. A post-setup command can be given
 after `--`, or entered at the interactive prompt (type `:e` at the prompt
-to open $EDITOR for multi-line input); it runs from inside the worktree
-once setup has completed.
+to open $EDITOR for multi-line input; with --pr, the PR URL is pre-filled);
+it runs from inside the worktree once setup has completed.
 
 Options:
   -b, --branch NAME    Branch name (default: feature/<worktree-name>)
