@@ -44,9 +44,9 @@ alias gp='cd $GOPATH_WORK/src/github.com/moqada'
 # for vim
 alias vim=nvim
 
-# for gh-open
-# Open current repository
-alias gho='gh-open .'
+# for gh
+# Open current repository in the browser
+alias gho='gh browse'
 
 # for grep
 alias -g gr='grep --color -n '
