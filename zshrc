@@ -47,6 +47,8 @@ alias vim=nvim
 # for gh
 # Open current repository in the browser
 alias gho='gh browse'
+# Open the current branch's PR in the browser
+alias gprv='gh pr view --web'
 
 # for grep
 alias -g gr='grep --color -n '
