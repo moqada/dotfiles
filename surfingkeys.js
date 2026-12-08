@@ -22,8 +22,9 @@ map('F', 'af');
 Hints.characters = 'yuiophjklnm';
 
 settings.smoothScroll = false;
+// 末尾の localhost / 127.0.0.1 は crit のレビュー画面（ポートは OS が割り当てる 49152〜65535 の範囲になる）
 settings.blocklistPattern =
-  /(mail|docs).google.com|www.google.com\/calendar|trello.com|toggl.com|feedly.com|snack.expo.dev|github.dev|gather.town|getpocket.com|.app.box.com\/integrations\/googledss|chatgpt.com|claude.ai/;
+  /(mail|docs).google.com|www.google.com\/calendar|trello.com|toggl.com|feedly.com|snack.expo.dev|github.dev|gather.town|getpocket.com|.app.box.com\/integrations\/googledss|chatgpt.com|claude.ai|^http:\/\/(localhost|127\.0\.0\.1):(49(15[2-9]|1[6-9]\d|[2-9]\d\d)|5\d{4}|6[0-5]\d{3})\//;
 
 // disable emoji suggestions at some domains.
 iunmap(':', /github\.com/i);
