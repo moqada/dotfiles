@@ -14,6 +14,10 @@ mkdir -p $HOME/.config/rex
 ln -sfn $BASE_DIR/rex/init.lua $HOME/.config/rex/init.lua
 sh $BASE_DIR/rex/defaults.sh
 
+# crit（共有を無効にしているので crit が設定ファイルに書き込むことはなく、リンクのままでよい）
+# 0.24.0 時点では ~/.config/crit/config.json を読まないため、従来の場所にリンクする
+ln -sfn $BASE_DIR/crit/config.json $HOME/.crit.config.json
+
 # Xcode
 xcode-select -p &>/dev/null || xcode-select --install
 

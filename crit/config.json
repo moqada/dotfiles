@@ -1,0 +1,5 @@
+{
+  "open_cmd": "crit-open",
+  "close_on_approve_after_ms": 3000,
+  "share_targets": []
+}

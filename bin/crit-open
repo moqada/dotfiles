@@ -1,0 +1,7 @@
+#!/bin/sh
+#
+# crit のレビュー画面を、Chrome Canary のアプリモード（タブもアドレスバーもない単独のウィンドウ）で開く。
+# crit の open_cmd から URL を唯一の引数として呼ばれる。
+# 普段の Chrome とは別アプリにすることで、Cmd+Tab や Dock でレビュー画面を見分けられるようにする。
+
+exec open -na "Google Chrome Canary" --args --app="$1"
