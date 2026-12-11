@@ -21,6 +21,7 @@ function gwta() {
     local pr_number=""
     local pr_interactive=false
     local -a post_command=()
+    local post_command_given=false
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -47,7 +48,7 @@ function gwta() {
             -y|--yes) auto_confirm=true; shift ;;
             --no-setup) skip_setup=true; shift ;;
             -h|--help) _gwta_usage; return 0 ;;
-            --) shift; post_command=("$@"); break ;;
+            --) shift; post_command=("$@"); post_command_given=true; break ;;
             -*) echo "Unknown option: $1"; _gwta_usage; return 1 ;;
             *) worktree_name="$1"; shift ;;
         esac
@@ -225,7 +226,8 @@ function gwta() {
     local worktree_path="$HOME/worktrees/${rel_path}/${worktree_name}"
 
     # --- Post-setup command (prompt interactively unless given via `--` or -y) ---
-    if [[ "$auto_confirm" != true && ${#post_command[@]} -eq 0 ]]; then
+    # A bare trailing `--` means "no command" and also skips the prompt.
+    if [[ "$auto_confirm" != true && "$post_command_given" != true ]]; then
         echo -n "Run after setup (blank=skip, ':e'=edit in \$EDITOR): "
         local post_command_input
         read -r post_command_input
@@ -333,7 +335,8 @@ Create a git worktree under ~/worktrees/<repo>/<date>-<name>.
 After creation, cd into the new worktree. A post-setup command can be given
 after `--`, or entered at the interactive prompt (type `:e` at the prompt
 to open $EDITOR for multi-line input; with --pr, the PR URL is pre-filled);
-it runs from inside the worktree once setup has completed.
+it runs from inside the worktree once setup has completed. A bare trailing
+`--` skips the prompt without running anything.
 
 Options:
   -b, --branch NAME    Branch name (default: feature/<worktree-name>)
@@ -367,6 +370,248 @@ Examples:
   # Run a command after setup (everything after `--` is the command):
   gwta my-task -- claude "foo bar prompt"    # start a Claude Code session
   gwta -c -- claude                          # checkout + launch claude
+USAGE
+}
+
+# gwta + Claude Code — see `gwtc --help` for usage
+function gwtc() {
+    local -a gwta_args=() claude_args=()
+    local pr_mode=false pr_ref="" auto_yes=false
+    local skip_setup=false
+    local prompt_given=false prompt_arg="" edit_prompt=false
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help) _gwtc_usage; return 0 ;;
+            --) shift; claude_args=("$@"); break ;;
+            --pr)
+                pr_mode=true; gwta_args+=("$1"); shift
+                # same rule as gwta: an optional PR number or URL follows
+                if [[ $# -gt 0 && "$1" =~ ^([0-9]+|https?://) ]]; then
+                    pr_ref="$1"; gwta_args+=("$1"); shift
+                fi ;;
+            -y|--yes) auto_yes=true; gwta_args+=("$1"); shift ;;
+            --no-setup) skip_setup=true; shift ;;
+            --edit) edit_prompt=true; shift ;;
+            --prompt)
+                if [[ $# -lt 2 ]]; then
+                    echo "Error: $1 requires a value"
+                    return 1
+                fi
+                prompt_given=true; prompt_arg="$2"; shift 2 ;;
+            *) gwta_args+=("$1"); shift ;;
+        esac
+    done
+
+    if ! command -v claude >/dev/null 2>&1; then
+        echo "Error: claude command not found"
+        return 1
+    fi
+
+    # The editor opens unless --prompt is given without --edit.
+    # mktemp(1) on macOS only accepts trailing X's, so use a temp dir to give
+    # the file a .md name (filetype; nvim completes skills in gwtc-prompt.md).
+    local open_editor=true tmpdir="" prompt_file="" prompt="$prompt_arg"
+    [[ "$prompt_given" == true && "$edit_prompt" != true ]] && open_editor=false
+    if [[ "$open_editor" == true ]]; then
+        tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/gwtc.XXXXXX") || return 1
+        prompt_file="$tmpdir/gwtc-prompt.md"
+        : > "$prompt_file"
+    fi
+
+    local start_dir="$PWD" main_repo="" setup_status_file=""
+    if [[ "$open_editor" == true && "$auto_yes" == true && -n "$pr_ref" ]]; then
+        # --- Editor first ---
+        # gwta asks nothing with -y and a PR number, so create the worktree (and
+        # start setup) in the background while the prompt is written.
+        local git_common_dir
+        git_common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || {
+            echo "Error: Not in a git repository"; rm -rf "$tmpdir"; return 1; }
+        main_repo="${git_common_dir:A:h}"
+        # no job-control messages over the editor (`wait` still works), and
+        # don't lower the job's priority
+        setopt local_options no_monitor no_notify no_bg_nice
+        (
+            gwta --no-setup "${gwta_args[@]}" -- || exit 1
+            [[ "$PWD" != "$start_dir" ]] || exit 1
+            local st=""
+            [[ "$skip_setup" != true ]] && st=$(_gwtc_start_setup "$main_repo" "$PWD")
+            print -r -- "$PWD"$'\n'"$st" > "$tmpdir/result"
+        ) </dev/null >"$tmpdir/gwta.log" 2>&1 &
+        local job=$!
+
+        if [[ "$prompt_given" == true ]]; then
+            print -r -- "$prompt_arg" > "$prompt_file"
+        elif [[ "$pr_mode" == true ]]; then
+            _gwtc_review_prompt "$main_repo" "$pr_ref" > "$prompt_file"
+        fi
+        "${EDITOR:-vi}" "$prompt_file"
+        prompt=$(<"$prompt_file")
+
+        if kill -0 "$job" 2>/dev/null; then
+            echo "Waiting for the worktree to be created..."
+        fi
+        wait "$job"
+        local rc=$?
+        cat "$tmpdir/gwta.log"
+        if (( rc != 0 )) || [[ ! -s "$tmpdir/result" ]]; then
+            echo ""
+            echo "Error: failed to create the worktree (the prompt is kept in $prompt_file)"
+            return 1
+        fi
+        local -a result=("${(@f)$(<"$tmpdir/result")}")
+        rm -rf "$tmpdir"
+        cd "${result[1]}" || return 1
+        setup_status_file="${result[2]:-}"
+    else
+        # gwta returns 0 on "Cancelled" too, so detect success by the cd into the
+        # new worktree. Setup is run here instead (see _gwtc_start_setup), and
+        # the bare `--` suppresses gwta's post-setup command prompt.
+        gwta --no-setup "${gwta_args[@]}" -- || { [[ -n "$tmpdir" ]] && rm -rf "$tmpdir"; return 1; }
+        if [[ "$PWD" == "$start_dir" ]]; then
+            [[ -n "$tmpdir" ]] && rm -rf "$tmpdir"
+            return 0
+        fi
+        main_repo="${$(git rev-parse --git-common-dir):A:h}"
+        if [[ "$skip_setup" != true ]]; then
+            setup_status_file=$(_gwtc_start_setup "$main_repo" "$PWD")
+        fi
+
+        if [[ "$open_editor" == true ]]; then
+            if [[ "$prompt_given" == true ]]; then
+                print -r -- "$prompt_arg" > "$prompt_file"
+            elif [[ "$pr_mode" == true ]]; then
+                _gwtc_review_prompt "$main_repo" > "$prompt_file"
+            fi
+            echo ""
+            echo "Opening \$EDITOR for the initial prompt (empty = start claude without a prompt)..."
+            "${EDITOR:-vi}" "$prompt_file"
+            prompt=$(<"$prompt_file")
+            rm -rf "$tmpdir"
+        fi
+    fi
+
+    # --- Launch claude ---
+    local -a launch=(claude "${claude_args[@]}")
+    if [[ -n "$setup_status_file" ]]; then
+        launch+=(--append-system-prompt "$(_gwtc_setup_notice "$setup_status_file")")
+    fi
+    echo ""
+    if [[ -n "${prompt//[[:space:]]/}" ]]; then
+        echo "Running: claude${claude_args:+ ${claude_args[*]}} <prompt>"
+        "${launch[@]}" "$prompt"
+    else
+        echo "Running: claude${claude_args:+ ${claude_args[*]}}"
+        "${launch[@]}"
+    fi
+}
+
+# Start .worktree-setup for a worktree gwtc created. Inside Rex, it runs in a
+# background "setup" tab so the prompt can be written (and claude started)
+# while it runs; progress goes to a status file in the worktree's git dir
+# (outside the work tree, removed together with the worktree): "running" →
+# exit code. Prints the status file path (claude is told to check it), or
+# nothing when setup ran here synchronously or there is no setup script.
+# Messages go to stderr.
+function _gwtc_start_setup() {
+    local main_repo="$1" wt_path="$2"
+    [[ -f "$main_repo/.worktree-setup" ]] || return 0
+    if [[ -n "$REX_BLOCK" ]] && command -v rex >/dev/null 2>&1; then
+        local status_file="${$(git -C "$wt_path" rev-parse --git-dir):A}/gwtc-setup.status"
+        print running > "$status_file"
+        # --interactive: load ~/.zshrc so PATH matches a normal shell (as gwta's setup does)
+        # The tab closes by itself on success; on failure it stays until Enter
+        # so the error can be read.
+        if rex window new setup -s "$REX_BLOCK" --focus=false \
+            --interactive -c "$wt_path" \
+            -- bash -c '
+                echo "Running .worktree-setup..."
+                bash "$1/.worktree-setup" "$1" "$2"
+                rc=$?
+                echo "$rc" > "$3"
+                if [[ $rc -ne 0 ]]; then
+                    echo ""
+                    echo "Setup failed (exit $rc). Press Enter to close this tab."
+                    read -r
+                fi
+            ' gwtc-setup "$main_repo" "$wt_path" "$status_file" >/dev/null; then
+            echo "" >&2
+            echo "Running .worktree-setup in the \"setup\" tab (status: $status_file)" >&2
+            print -r -- "$status_file"
+            return 0
+        fi
+        echo "Warning: failed to open a Rex tab; running setup here instead" >&2
+        rm -f "$status_file"
+    fi
+    _gwta_setup "$main_repo" "$wt_path" >&2
+}
+
+# Print the default review prompt for a PR (default: the current branch's): the
+# main repo's .worktree-review-prompt (or "{url}") with {url} {number} {branch}
+# {title} replaced. The Rex pr_review action reads the same file.
+function _gwtc_review_prompt() {
+    local main_repo="$1" pr_ref="${2:-}" template="{url}" info url number branch title
+    [[ -f "$main_repo/.worktree-review-prompt" ]] && template=$(<"$main_repo/.worktree-review-prompt")
+    info=$(gh pr view ${pr_ref:+"$pr_ref"} --json url,number,headRefName,title \
+        --jq '"\(.url)\t\(.number)\t\(.headRefName)\t\(.title)"' 2>/dev/null) || return 0
+    IFS=$'\t' read -r url number branch title <<< "$info"
+    template="${template//\{url\}/$url}"
+    template="${template//\{number\}/$number}"
+    template="${template//\{branch\}/$branch}"
+    template="${template//\{title\}/$title}"
+    print -r -- "$template"
+}
+
+function _gwtc_setup_notice() {
+    local status_file="$1"
+    cat <<NOTICE
+この worktree の .worktree-setup（依存パッケージのインストールなど）は、別のタブ（setup）で実行中の可能性がある。
+状態は次のファイルに書かれている: ${status_file}
+- running: 実行中
+- 0: 完了
+- それ以外の数値: 失敗（終了コード）
+
+依存パッケージが必要なコマンド（テスト、lint、型チェック、ビルド、アプリの起動など）を実行する前に、このファイルを確認すること。
+running の間は完了を待つ（例: until [ "\$(cat '${status_file}')" != running ]; do sleep 5; done）。
+失敗していたらユーザーに伝えて、指示を待つ。
+setup と競合するため、依存パッケージのインストール（yarn install や npm install など）を自分で実行しないこと。
+コードを読む、計画を立てるなど、依存パッケージが不要な作業は待たずに進めてよい。
+NOTICE
+}
+
+function _gwtc_usage() {
+    cat <<'USAGE'
+Usage: gwtc [gwta options] [worktree-name] [-- claude args...]
+
+Create a worktree with gwta, then write the initial prompt in $EDITOR and
+start Claude Code inside the worktree.
+
+Inside a Rex terminal, .worktree-setup runs in a background "setup" tab while the prompt
+is written, so claude starts without waiting for it. claude is told (via
+--append-system-prompt) to wait for setup before running commands that need
+dependencies. Outside Rex, setup runs first, as in gwta.
+
+With --pr, the editor is pre-filled with the PR URL, or with the main repo's
+.worktree-review-prompt where {url} {number} {branch} {title} are replaced
+(e.g. `/code-review:code-review {url}`). Leave the prompt empty
+to start claude without one. --prompt TEXT uses TEXT as the prompt without
+opening the editor; add --edit to open the editor pre-filled with TEXT.
+Arguments after `--` are passed to claude.
+
+With -y and --pr NUMBER (nothing to ask), the editor opens first and the
+worktree is created (and setup started) in the background meanwhile; claude
+starts once both are done. Otherwise the editor opens after gwta.
+
+All other options are passed to gwta (see `gwta --help`).
+
+Examples:
+  gwtc my-task                               # new branch + claude
+  gwtc --pr 123                              # PR worktree + claude (URL pre-filled)
+  gwtc -y --pr 123                           # editor first, worktree in the background
+  gwtc --pr                                  # pick a PR interactively
+  gwtc --pr 123 -- --model opus              # pass options to claude
+  gwtc -y --pr 123 --prompt '/review ...'    # no editor (Rex pr_review: default prompt)
+  gwtc -y --pr 123 --edit --prompt '...'     # editor pre-filled (Rex pr_review: edit)
 USAGE
 }
 
