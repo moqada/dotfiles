@@ -11,6 +11,7 @@
 .tmux-window-name
 .vscode
 .worktree-setup
+.worktree-review-prompt
 .worktreeinclude
 
 **/.claude/.cc-writes/
