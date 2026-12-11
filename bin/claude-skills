@@ -1,0 +1,89 @@
+#!/bin/zsh
+#
+# List the Claude Code skills and slash commands available in a repository,
+# one per line as "/<name>\t<source>\t<description>".
+#
+# Usage: claude-skills [repo-dir]
+#
+# Sources, in this order: the repo's .claude/{skills,commands}, the user's
+# ~/.claude/{skills,commands}, and enabled plugins (as /<plugin>:<name>).
+# Built-in commands (e.g. /review) have no files and are not listed. Skills
+# with `user-invocable: false` are skipped. Used by the Rex pr_review action.
+
+setopt no_unset pipe_fail null_glob
+path=(/opt/homebrew/bin /usr/local/bin $path)
+
+repo="${1:-$PWD}"
+claude_dir="$HOME/.claude"
+typeset -A seen=()
+
+# Print "<name>\x1f<user-invocable>\x1f<description>" from a markdown file's
+# frontmatter. The description falls back to the first body line.
+read_meta() {
+    awk '
+        NR == 1 && $0 == "---" { fm = 1; next }
+        fm && $0 == "---" { fm = 0; next }
+        fm && /^name:/ { sub(/^name:[ \t]*/, ""); name = $0; next }
+        fm && /^user-invocable:/ { sub(/^user-invocable:[ \t]*/, ""); inv = $0; next }
+        fm && /^description:/ {
+            sub(/^description:[ \t]*/, ""); desc = $0
+            if (desc ~ /^[>|][-+]?$/) { desc = ""; want = 1 }
+            next
+        }
+        fm && want && /^[ \t]+[^ \t]/ { sub(/^[ \t]+/, ""); desc = $0; want = 0; next }
+        !fm && desc == "" && /[^ \t]/ && !/^#/ { desc = $0 }
+        !fm && desc == "" && /^#+ / { sub(/^#+ /, ""); desc = $0 }
+        END {
+            gsub(/^["\047]|["\047]$/, "", desc); gsub(/\t/, " ", desc)
+            gsub(/^["\047]|["\047]$/, "", name)
+            print name "\037" inv "\037" desc
+        }
+    ' "$1"
+}
+
+# emit <prefix> <source> <file> <fallback-name>
+emit() {
+    local prefix="$1" source="$2" file="$3" fallback="$4"
+    local meta name inv desc
+    meta=$(read_meta "$file") || return
+    # \x1f, not a tab: IFS whitespace would merge empty fields
+    IFS=$'\x1f' read -r name inv desc <<< "$meta"
+    [[ "$inv" == false ]] && return
+    name="${prefix}${name:-$fallback}"
+    (( ${+seen[$name]} )) && return
+    seen[$name]=1
+    print -r -- "/${name}"$'\t'"${source}"$'\t'"${desc}"
+}
+
+# skills/<name>/SKILL.md and commands/<name>.md (commands/<dir>/<name>.md → <dir>:<name>)
+scan() {
+    local base="$1" prefix="$2" source="$3" f rel
+    for f in "$base"/skills/*/SKILL.md; do
+        emit "$prefix" "$source" "$f" "${f:h:t}"
+    done
+    for f in "$base"/commands/**/*.md; do
+        rel="${f#$base/commands/}"
+        emit "$prefix" "$source" "$f" "${${rel%.md}//\//:}"
+    done
+}
+
+repo_root=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || repo_root="$repo"
+if [[ "${repo_root:A}" != "${claude_dir:h:A}" ]]; then
+    scan "$repo_root/.claude" "" project
+fi
+scan "$claude_dir" "" user
+
+# Enabled plugins: enabledPlugins in ~/.claude/settings.json, paths from
+# installed_plugins.json ("<plugin>@<marketplace>" → [{installPath}])
+installed="$claude_dir/plugins/installed_plugins.json"
+settings="$claude_dir/settings.json"
+if [[ -f "$installed" && -f "$settings" ]] && command -v jq >/dev/null 2>&1; then
+    jq -r --slurpfile s "$settings" '
+        ($s[0].enabledPlugins // {}) as $on
+        | .plugins | to_entries[]
+        | select($on[.key] == true)
+        | "\(.key | split("@")[0])\t\(.value | if type == "array" then .[0].installPath else .installPath end)"
+    ' "$installed" 2>/dev/null | while IFS=$'\t' read -r plugin install_path; do
+        [[ -d "$install_path" ]] && scan "$install_path" "${plugin}:" "plugin:${plugin}"
+    done
+fi

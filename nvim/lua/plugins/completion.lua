@@ -46,7 +46,11 @@ return {
       appearance = { nerd_font_variant = "mono" },
       snippets = { preset = "luasnip" },
       sources = {
-        default = { "lsp", "path", "snippets", "buffer" },
+        default = { "lsp", "path", "snippets", "buffer", "claude_skills" },
+        providers = {
+          -- gwtc のプロンプト（gwtc-prompt.md）でだけ有効。`/` で Claude Code の skill を補完する
+          claude_skills = { name = "Claude", module = "blink_claude_skills", score_offset = 10 },
+        },
       },
       completion = {
         documentation = { auto_show = true, auto_show_delay_ms = 200 },
