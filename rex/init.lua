@@ -44,3 +44,74 @@ rex.bind("shift+enter", "pane.send_key", { key = "ctrl+j" })
 -- Rex デフォルトのセッションピッカーは shift+cmd+k に移す
 rex.bind("cmd+k", "pane.send_key", { key = "alt+k" })
 rex.bind("shift+cmd+k", "session.switch")
+
+---------------------------------------------------------------------------
+-- Worktree の片付け（gwta で作った worktree 用）
+---------------------------------------------------------------------------
+-- フォーカス中のペインがいる worktree を削除して、このセッションを閉じる。
+-- 削除そのものは bin/gwt-remove（gwtr と共通）が行い、未コミットの変更があれば止まる。
+local gwt_remove = os.getenv("HOME") .. "/.bin/gwt-remove"
+
+local function pane_cwd(block_id)
+  local proc, err = rex.block.call("com.superlogical.terminal", "process", { block_id = block_id })
+  if proc == nil then return nil, err end
+  if proc.foreground and proc.foreground.cwd then return proc.foreground.cwd end
+  for _, p in ipairs(proc.ancestors or {}) do
+    if p.cwd then return p.cwd end
+  end
+  return nil, "the pane has no working directory"
+end
+
+rex.action{
+  name        = "worktree_remove",
+  title       = "Worktree: Remove and Close Session",
+  description = "Remove the git worktree of the focused pane, then close this session",
+  keywords    = "gwtr git worktree remove delete",
+  run         = function(ctx, args)
+    local cwd, err = pane_cwd(ctx.block_id)
+    if cwd == nil then error("Can't tell the pane's directory: " .. tostring(err), 0) end
+
+    -- 対象の確認（main worktree や git 管理外なら gwt-remove がエラーを返す）
+    local plan = rex.exec({ gwt_remove, "--dry-run", "--keep-session", cwd }, { timeout = 30 })
+    if not plan.ok then error((plan.stderr ~= "" and plan.stderr or plan.stdout):gsub("%s+$", ""), 0) end
+    local info = {}
+    for k, v in plan.stdout:gmatch("([%w_]+)=([^\n]*)") do info[k] = v end
+    local name = info.worktree:match("([^/]+)$")
+    local branch = info.branch
+    local dirty = info.dirty == "yes"
+
+    -- worktree 名やブランチ名は長いので 1 段目は短い固定の言葉にし、名前は subtitle に回す
+    local items = {}
+    local warn = dirty and "discards changes" or nil
+    table.insert(items, { id = "remove", icon = "folder",
+      title = "Remove worktree", subtitle = name, detail = warn })
+    if branch ~= "(detached)" then
+      table.insert(items, { id = "remove_branch", icon = "branch",
+        title = "Remove worktree + branch", subtitle = branch, detail = warn })
+    end
+    table.insert(items, { id = "cancel", title = "Cancel" })
+
+    local choice = rex.ui.pick{
+      title = dirty and "Uncommitted changes! Remove worktree and close session?"
+                    or "Remove worktree and close session?",
+      items = items,
+    }
+    if choice == nil or choice == "cancel" then return end
+
+    -- アクションには約 30 秒の時間制限があり、大きな worktree の削除は間に合わない。
+    -- そのため削除はこのセッションの新しいタブで実行し、進み具合をそこに出す。
+    -- 成功すると gwt-remove が最後にこのセッションを閉じる。失敗したらタブがエラーを表示したまま残る。
+    local argv = { gwt_remove, "--keep-session", "--close-session", ctx.session_id }
+    if dirty then table.insert(argv, "--force") end
+    if choice == "remove_branch" then table.insert(argv, "--delete-branch") end
+    table.insert(argv, info.worktree)
+    local _, werr = rex.session.new_window{
+      window_label = "Removing worktree",
+      layout = rex.layout.block{
+        flavor  = "com.superlogical.terminal.shell",
+        options = { command = argv, cwd = info.main, exit = { on_completion = false } },
+      },
+    }
+    if werr ~= nil then error("Couldn't open a tab to remove the worktree: " .. tostring(werr), 0) end
+  end,
+}
