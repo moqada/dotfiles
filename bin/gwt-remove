@@ -1,0 +1,199 @@
+#!/bin/zsh
+#
+# Remove a git worktree and close the Rex session(s) that belong to it.
+# Shared by `gwtr` (zsh.d/worktree.zsh) and the Rex `worktree_remove` action
+# (rex/init.lua). See `gwt-remove --help`.
+
+setopt no_unset pipe_fail
+
+# Rex actions run commands with Rex's own environment, which may lack Homebrew
+# and the rex CLI.
+path=(/opt/homebrew/bin /usr/local/bin $path
+      "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS")
+
+usage() {
+    cat <<'USAGE'
+Usage: gwt-remove [options] <worktree-path>
+
+Remove the git worktree containing <worktree-path>, then close the Rex
+session(s) labeled <repo>/<worktree> (the label gwta gives). Other Rex panes
+whose working directory is inside the worktree are reported, not closed.
+
+If `git worktree remove` fails (e.g. submodules), fall back to `rm -rf` +
+`git worktree prune`. Uncommitted changes are kept unless -f/--force is given;
+in that case nothing is removed and no session is closed.
+
+Options:
+  -f, --force              Remove even with uncommitted changes
+  -b, --delete-branch      Also delete the local branch of the worktree
+  --keep-session           Don't look up or close Rex sessions
+  --close-session ID       After a successful removal, also close Rex session ID
+                           (closed last; used by the Rex action)
+  --close-own-session      Also close the session this command runs in,
+                           whatever its label (by default it is kept even if
+                           its label matches). It is closed last.
+  -n, --dry-run            Print what would be done as key=value lines:
+                             worktree=<path>  main=<path>  branch=<name>
+                             dirty=yes|no     session=<id>\t<label>
+                             pane=<session label>\t<cwd>
+                             own=<id of the session this runs in>
+  -h, --help               Show this help message
+USAGE
+}
+
+force=false delete_branch=false keep_session=false close_own=false dry_run=false
+target="" close_session=""
+while (( $# > 0 )); do
+    case "$1" in
+        -f|--force) force=true ;;
+        -b|--delete-branch) delete_branch=true ;;
+        --keep-session) keep_session=true ;;
+        --close-own-session) close_own=true ;;
+        --close-session)
+            if (( $# < 2 )); then print -u2 "Error: $1 requires a value"; exit 2; fi
+            close_session="$2"; shift ;;
+        -n|--dry-run) dry_run=true ;;
+        -h|--help) usage; exit 0 ;;
+        -*) print -u2 "Unknown option: $1"; usage >&2; exit 2 ;;
+        *)
+            if [[ -n "$target" ]]; then
+                print -u2 "Error: only one worktree path can be given"; exit 2
+            fi
+            target="$1" ;;
+    esac
+    shift
+done
+if [[ -z "$target" ]]; then
+    usage >&2; exit 2
+fi
+
+# --- Resolve the worktree ---
+local_top=$(git -C "$target" rev-parse --show-toplevel 2>/dev/null) || {
+    print -u2 "Error: not inside a git worktree: $target"; exit 1
+}
+wt="${local_top:A}"
+common=$(git -C "$wt" rev-parse --git-common-dir)
+[[ "$common" == /* ]] || common="$wt/$common"
+# :A resolves symlinks, :h strips the trailing /.git → main repo path
+main_repo="${common:A:h}"
+if [[ "$wt" == "$main_repo" ]]; then
+    print -u2 "Error: $wt is the main worktree, not a linked worktree"; exit 1
+fi
+branch=$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null || print "(detached)")
+dirty=no
+[[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]] && dirty=yes
+
+# --- Rex sessions and panes ---
+# The session label gwta gives: <repo>/<worktree name>
+label="${main_repo:t}/${wt:t}"
+typeset -a sessions=() panes=()   # "<id>\t<label>" / "<session label>\t<cwd>"
+own_session=""
+if [[ "$keep_session" != true ]] && command -v rex >/dev/null 2>&1 \
+    && session_json=$(rex session ls --json 2>/dev/null); then
+    if [[ -n "${REX_BLOCK:-}" ]]; then
+        own_session=$(rex whoami --json 2>/dev/null | jq -r '.session_id // empty')
+    fi
+    sessions=("${(@f)$(jq -r --arg l "$label" \
+        '.sessions[] | select(.label == $l) | "\(.session_id)\t\(.label)"' <<< "$session_json")}")
+    sessions=(${sessions:#})   # drop the empty element when nothing matched
+    typeset -A matched=()
+    for s in "${sessions[@]}"; do matched[${s%%$'\t'*}]=1; done
+
+    # Panes elsewhere whose foreground process works inside the worktree
+    local_sid="" local_label=""
+    while IFS=$'\t' read -r local_sid local_label; do
+        [[ -z "$local_sid" ]] && continue
+        (( ${+matched[$local_sid]} )) && continue
+        for bid in $(rex session inspect "$local_sid" --json 2>/dev/null \
+                | jq -r '.windows[].layers[].blocks[]
+                         | select(.flavor | startswith("com.superlogical.terminal"))
+                         | .block_id'); do
+            cwd=$(rex block call -s "$local_sid" -b "$bid" process 2>/dev/null \
+                | jq -r '.foreground.cwd // empty') || continue
+            if [[ "$cwd" == "$wt" || "$cwd" == "$wt"/* ]]; then
+                panes+=("${local_label}"$'\t'"$cwd")
+            fi
+        done
+    done < <(jq -r '.sessions[] | "\(.session_id)\t\(.label)"' <<< "$session_json")
+fi
+
+if [[ "$dry_run" == true ]]; then
+    print -r -- "worktree=$wt"
+    print -r -- "main=$main_repo"
+    print -r -- "branch=$branch"
+    print -r -- "dirty=$dirty"
+    for s in "${sessions[@]}"; do print -r -- "session=$s"; done
+    [[ -n "$own_session" ]] && print -r -- "own=$own_session"
+    for p in "${panes[@]}"; do print -r -- "pane=$p"; done
+    exit 0
+fi
+
+# --- Remove the worktree ---
+# Run git from the main repo: the worktree (and maybe our cwd) is going away.
+cd "$main_repo"
+typeset -a remove_args=()
+[[ "$force" == true ]] && remove_args+=(--force)
+if git worktree remove "${remove_args[@]}" "$wt" 2>/dev/null; then
+    print -r -- "Removed: $wt"
+elif [[ "$dirty" == yes && "$force" != true ]]; then
+    # `git worktree remove` refuses outright on worktrees containing submodules
+    # (even with --force), and on dirty trees without --force. Never silently
+    # discard uncommitted work.
+    print -u2 -r -- "Error: failed to remove: $wt"
+    print -u2 "  (uncommitted changes present — re-run with -f/--force to discard)"
+    exit 1
+elif rm -rf "$wt" && git worktree prune; then
+    print -r -- "Removed (rm -rf + prune): $wt"
+else
+    print -u2 -r -- "Error: failed to remove: $wt"
+    exit 1
+fi
+
+if [[ "$delete_branch" == true && "$branch" != "(detached)" ]]; then
+    if git branch -D "$branch" >/dev/null 2>&1; then
+        print -r -- "Deleted branch: $branch"
+    else
+        print -u2 -r -- "Warning: failed to delete branch: $branch"
+    fi
+fi
+
+for p in "${panes[@]}"; do
+    print -u2 -r -- "Warning: a pane in Rex session '${p%%$'\t'*}' is still in ${p#*$'\t'}"
+done
+
+# --- Close Rex sessions ---
+# Sessions to close: the labeled ones, --close-session, and (with
+# --close-own-session) our own. Our own goes last: closing it ends this process.
+typeset -a to_close=()
+typeset -A labels=()
+for s in "${sessions[@]}"; do
+    sid="${s%%$'\t'*}"
+    labels[$sid]="${s#*$'\t'}"
+    if [[ -n "$own_session" && "$sid" == "$own_session" && "$close_own" != true ]]; then
+        print -r -- "Kept the current Rex session: ${s#*$'\t'}"
+        continue
+    fi
+    to_close+=("$sid")
+done
+[[ -n "$close_session" ]] && to_close+=("$close_session")
+[[ "$close_own" == true && -n "$own_session" ]] && to_close+=("$own_session")
+to_close=(${(u)to_close})   # unique, first occurrence kept
+
+close_self=false
+for sid in "${to_close[@]}"; do
+    if [[ -n "$own_session" && "$sid" == "$own_session" ]]; then
+        close_self=true
+        continue
+    fi
+    if rex kill "$sid" >/dev/null 2>&1; then
+        print -r -- "Closed Rex session: ${labels[$sid]:-$sid}"
+    else
+        print -u2 -r -- "Warning: failed to close Rex session: ${labels[$sid]:-$sid}"
+    fi
+done
+if [[ "$close_self" == true ]]; then
+    print -r -- "Closing this Rex session..."
+    rex kill "$own_session" >/dev/null 2>&1 || {
+        print -u2 -r -- "Warning: failed to close this Rex session"; exit 1; }
+fi
+exit 0
